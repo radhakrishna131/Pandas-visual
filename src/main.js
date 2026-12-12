@@ -38,6 +38,7 @@ const state = {
   done: new Set(store.get('done', [])),
   openChap: null,
   playTimer: null,
+  followPref: store.get('follow', true),
 };
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -93,6 +94,7 @@ document.getElementById('app').innerHTML = `
         <div class="hud-br">
           <button type="button" data-z="play" id="play" title="Autoplay steps (P)">${ico('play')}</button>
           <button type="button" data-z="replay" title="Replay step (R)">${ico('reset')}</button>
+          <button type="button" data-z="follow" id="follow" title="Camera follows changes" hidden>${ico('focus')}</button>
           <span class="hud-sep"></span>
           <button type="button" data-z="out" title="Zoom out">${ico('minus')}</button>
           <button type="button" data-z="fit" title="Reset view (F)">${ico('scan')}</button>
@@ -259,6 +261,21 @@ function renderPill() {
   $('cp-lesson').textContent = l.title;
 }
 
+const FORCE_FOLLOW = new URLSearchParams(location.search).has('follow');
+function canFollow() {
+  return !!state.lesson && (FORCE_FOLLOW || $('canvas').clientWidth < 720);
+}
+function isFollowActive() {
+  return canFollow() && state.followPref;
+}
+function syncFollowBtn() {
+  const btn = $('follow');
+  if (!btn) return;
+  btn.hidden = !canFollow();
+  btn.classList.toggle('on', isFollowActive());
+  btn.title = isFollowActive() ? 'Camera follows the changes (tap to show all)' : 'Show everything (tap to follow changes)';
+}
+
 function openLesson(id, step = 0, { instant = false } = {}) {
   const lesson = LESSONS.find((l) => l.id === id) || LESSONS[0];
   const changed = state.lesson?.id !== lesson.id;
@@ -279,6 +296,7 @@ function openLesson(id, step = 0, { instant = false } = {}) {
     renderPill();
     renderChapters();
     renderLegend();
+    syncFollowBtn();
   }
   goToStep(step, { instant, force: changed });
 }
@@ -291,7 +309,10 @@ function goToStep(step, { instant = false, force = false } = {}) {
   const model = models[clamped];
   const scene = buildScene(state.built, model, state.arr);
   scene.bounds = state.bounds;
-  canvas.render(scene, { instant });
+  canvas.render(scene, {
+    instant,
+    follow: isFollowActive() ? (force ? 'jump' : 'tour') : null,
+  });
   stepCard.show(model);
   resultCard.show(model);
   codeCard.show(model);
@@ -319,14 +340,23 @@ function goToStep(step, { instant = false, force = false } = {}) {
 
 function replayStep() {
   const s = state.step;
+  const follow = isFollowActive() ? 'tour' : null;
   if (s === 0) {
-    canvas.render({ nodes: [], links: [], callouts: [], bounds: state.bounds }, { instant: true });
-    requestAnimationFrame(() => goToStep(0, { force: true }));
+    canvas.render({ nodes: [], links: [], callouts: [], bounds: state.bounds }, { instant: true, follow: follow && 'hold' });
+    requestAnimationFrame(() => {
+      const scene = buildScene(state.built, state.built.models[0], state.arr);
+      scene.bounds = state.bounds;
+      canvas.render(scene, { follow });
+    });
   } else {
     const prev = buildScene(state.built, state.built.models[s - 1], state.arr);
     prev.bounds = state.bounds;
-    canvas.render(prev, { instant: true });
-    requestAnimationFrame(() => goToStep(s, { force: true }));
+    canvas.render(prev, { instant: true, follow: follow && 'hold' });
+    requestAnimationFrame(() => {
+      const scene = buildScene(state.built, state.built.models[s], state.arr);
+      scene.bounds = state.bounds;
+      canvas.render(scene, { follow });
+    });
   }
 }
 
@@ -336,11 +366,12 @@ function setAutoplay(on) {
   if (on) {
     if (state.step >= state.built.models.length - 1) goToStep(0);
     const tick = () => {
+      const wait = Math.max(3000, (canvas.tourUntil || 0) - performance.now() + 600);
       state.playTimer = setTimeout(() => {
         if (state.step >= state.built.models.length - 1) return setAutoplay(false);
         goToStep(state.step + 1);
         tick();
-      }, 2800);
+      }, wait);
     };
     tick();
   }
@@ -452,6 +483,13 @@ document.addEventListener('click', (e) => {
   else if (btn.dataset.z === 'fit') canvas.resetView();
   else if (btn.dataset.z === 'replay') replayStep();
   else if (btn.dataset.z === 'play') setAutoplay(!state.playTimer);
+  else if (btn.dataset.z === 'follow') {
+    state.followPref = !state.followPref;
+    store.set('follow', state.followPref);
+    syncFollowBtn();
+    if (isFollowActive()) replayStep();
+    else canvas.resetView();
+  }
   else if (btn.dataset.z === 'expand') {
     const appEl = document.querySelector('.app');
     const expanded = appEl.classList.toggle('is-expanded');
@@ -501,13 +539,19 @@ window.addEventListener('resize', () => {
   cancelAnimationFrame(resizeRaf);
   resizeRaf = requestAnimationFrame(() => {
     if (!state.built) return;
+    const prevFollow = isFollowActive();
+    syncFollowBtn();
     const best = pickArrangement();
     if (best.arr !== state.arr) {
       state.arr = best.arr;
       state.bounds = best.b;
       const scene = buildScene(state.built, state.built.models[state.step], state.arr);
       scene.bounds = state.bounds;
-      canvas.render(scene, { instant: true });
+      canvas.render(scene, { instant: true, follow: isFollowActive() ? 'hold' : null });
+    }
+    if (isFollowActive() !== prevFollow) {
+      if (isFollowActive()) replayStep();
+      else canvas.resetView();
     }
   });
 });

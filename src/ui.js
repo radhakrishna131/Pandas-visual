@@ -68,46 +68,100 @@ const TAG_CLASS = {
   PERF: 'tag-pattern',
 };
 
+const REDUCED_MOTION = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const EASE_OUT = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+const EASE_IN = 'cubic-bezier(0.4, 0, 1, 1)';
+
+function rollText(el, text, { axis = 'y', dir = 1, duration = 300 } = {}) {
+  const prev = el.lastElementChild;
+  if (prev && prev.dataset.t === text) return;
+  const next = document.createElement('span');
+  next.dataset.t = text;
+  next.textContent = text;
+  el.appendChild(next);
+  for (const ch of [...el.children]) {
+    if (ch !== prev && ch !== next && !ch._leaving) ch.remove();
+  }
+  if (!prev || REDUCED_MOTION || !el.animate) {
+    prev?.remove();
+    return;
+  }
+  const shift = (d) => (axis === 'x' ? `translateX(${d * 45}%)` : axis === 'y' ? `translateY(${d * 95}%)` : 'none');
+  prev._leaving = true;
+  const out = prev.animate([{ transform: 'none', opacity: 1 }, { transform: shift(-dir), opacity: 0 }], {
+    duration: duration * 0.75,
+    easing: EASE_IN,
+    fill: 'forwards',
+  });
+  out.onfinish = () => prev.remove();
+  next.animate([{ transform: shift(dir), opacity: 0 }, { transform: 'none', opacity: 1 }], {
+    duration,
+    delay: duration * 0.12,
+    easing: EASE_OUT,
+    fill: 'backwards',
+  });
+}
+
+function crossFade(el, applyFn, { outMs = 100, inMs = 190 } = {}) {
+  if (REDUCED_MOTION || !el.animate) return applyFn();
+  el._pending = applyFn;
+  if (el._fading) return;
+  el._fading = true;
+  const out = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: outMs, easing: EASE_IN, fill: 'forwards' });
+  out.onfinish = () => {
+    el._pending();
+    el._fading = false;
+    out.cancel();
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: inMs, easing: EASE_OUT });
+  };
+}
+
 export function createStepCard(el) {
   el.innerHTML = `
     <div class="sc-top">
-      <span class="step-no">STEP 1 / 1</span>
+      <span class="step-no"><span class="roll sc-no"></span></span>
       <span class="step-tag">CONCEPT</span>
     </div>
     <h2 class="sc-title"></h2>
     <div class="sc-body"></div>
     <div class="sc-nav">
       <button class="nav-btn sc-back" type="button" data-nav="back">${ico('chev-left')}<span>Back</span></button>
-      <button class="nav-btn primary sc-next" type="button" data-nav="next"><span class="sc-next-lbl">Next</span>${ico('chev-right')}</button>
+      <button class="nav-btn primary sc-next" type="button" data-nav="next"><span class="roll sc-next-lbl"></span>${ico('chev-right')}</button>
     </div>`;
 
   const q = (s) => el.querySelector(s);
   let total = 1;
   let nextLessonTitle = null;
+  let prevIdx = 0;
 
   return {
     setLesson(models, nextTitle) {
       total = models.length;
       nextLessonTitle = nextTitle || null;
+      prevIdx = 0;
     },
     show(model) {
-      q('.step-no').textContent = `STEP ${model.index + 1} / ${total}`;
+      const dir = Math.sign(model.index - prevIdx) || 1;
+      prevIdx = model.index;
+      rollText(q('.sc-no'), `STEP ${model.index + 1} / ${total}`, { axis: 'y', dir });
       const tag = q('.step-tag');
       tag.textContent = model.tag;
       tag.className = `step-tag ${TAG_CLASS[model.tag] || ''}`;
       q('.sc-title').textContent = model.title;
-      q('.sc-body').innerHTML = model.body;
+      crossFade(q('.sc-body'), () => {
+        q('.sc-body').innerHTML = model.body;
+      });
       q('.sc-back').disabled = model.index === 0;
       const nextBtn = q('.sc-next');
       const nextLbl = q('.sc-next-lbl');
       if (model.index < total - 1) {
-        nextLbl.textContent = 'Next step';
+        rollText(nextLbl, 'Next step', { axis: 'x', dir });
         nextBtn.disabled = false;
       } else if (nextLessonTitle) {
-        nextLbl.textContent = `Next: ${nextLessonTitle}`;
+        rollText(nextLbl, `Next: ${nextLessonTitle}`, { axis: 'x', dir });
         nextBtn.disabled = false;
       } else {
-        nextLbl.textContent = 'Course complete';
+        rollText(nextLbl, 'Course complete', { axis: 'none' });
         nextBtn.disabled = true;
       }
     },
@@ -116,7 +170,7 @@ export function createStepCard(el) {
 
 export function createResultCard(el, { onHoverRow } = {}) {
   el.innerHTML = `
-    <div class="card-head">${ico('rows', 'tone-ico')}<b>Result DataFrame</b><span class="badge rs-badge">0×0</span></div>
+    <div class="card-head">${ico('rows', 'tone-ico')}<b>Result DataFrame</b><span class="badge"><span class="roll rs-badge"></span></span></div>
     <div class="rs">
       <div class="rs-head"></div>
       <div class="rs-body"><div class="rs-list"></div><div class="rs-empty"></div></div>
@@ -130,6 +184,8 @@ export function createResultCard(el, { onHoverRow } = {}) {
   const badge = q('.rs-badge');
   const rowEls = new Map();
   let tones = {};
+  let prevCount = null;
+  let prevColsSig = null;
 
   list.addEventListener('pointerover', (e) => onHoverRow?.(e.target.closest('.rr')?.dataset.key || null));
   list.addEventListener('pointerleave', () => onHoverRow?.(null));
@@ -137,6 +193,8 @@ export function createResultCard(el, { onHoverRow } = {}) {
   return {
     setLesson({ maxRows, tones: t }) {
       tones = t;
+      prevCount = null;
+      prevColsSig = null;
       body.style.height = `${Math.min(220, Math.max(76, maxRows * 30 + 8))}px`;
     },
     show(model) {
@@ -147,23 +205,36 @@ export function createResultCard(el, { onHoverRow } = {}) {
       const colWidths = cols.map((c) => `minmax(${c.isIndex ? 32 : 46}px, ${c.w || 70}fr)`).join(' ');
 
       const dataCols = cols.filter((c) => !c.isIndex).length;
-      badge.textContent = res
+      const countNum = visible ? res.count : null;
+      const badgeTxt = res
         ? visible
           ? res.error
             ? 'error'
             : `${res.count}×${dataCols}`
           : 'not run'
         : 'no code';
+      rollText(badge, badgeTxt, countNum != null && prevCount != null && countNum !== prevCount ? { axis: 'y', dir: countNum > prevCount ? 1 : -1 } : { axis: 'none' });
+      prevCount = countNum;
 
-      head.style.gridTemplateColumns = colWidths;
-      head.innerHTML = cols
-        .map(
-          (c) =>
-            `<span class="${c.isIndex ? 'is-idx' : `tone-txt-${tones[c.table] || 'c'}`} ${c.hl ? 'hl' : ''}">${esc(
-              c.isIndex ? 'idx' : c.label ?? c.col
-            )}</span>`
-        )
-        .join('');
+      const colsSig = cols.map((c) => c.label ?? c.col).join('|');
+      const applyHead = () => {
+        head.style.gridTemplateColumns = colWidths;
+        head.innerHTML = cols
+          .map(
+            (c) =>
+              `<span class="${c.isIndex ? 'is-idx' : `tone-txt-${tones[c.table] || 'c'}`} ${c.hl ? 'hl' : ''}">${esc(
+                c.isIndex ? 'idx' : c.label ?? c.col
+              )}</span>`
+          )
+          .join('');
+      };
+      if (colsSig !== prevColsSig) {
+        if (prevColsSig === null) applyHead();
+        else crossFade(head, applyHead);
+        prevColsSig = colsSig;
+      } else {
+        [...head.children].forEach((span, i) => span.classList.toggle('hl', !!cols[i]?.hl));
+      }
 
       let emptyHtml = '';
       if (!res) emptyHtml = `${ico('dashed')}<span>No pandas expression yet.</span>`;
@@ -185,6 +256,7 @@ export function createResultCard(el, { onHoverRow } = {}) {
             return `<span class="${c.isIndex ? 'is-idx' : ''}">${formatVal(v, c.fmt)}</span>`;
           })
           .join('');
+        const valsSig = r.values.join('|');
         if (!rowEl) {
           rowEl = document.createElement('div');
           rowEl.className = 'rr enter';
@@ -193,12 +265,18 @@ export function createResultCard(el, { onHoverRow } = {}) {
           list.appendChild(rowEl);
           rowEls.set(r.key, rowEl);
           requestAnimationFrame(() => rowEl.classList.remove('enter'));
+        } else if (rowEl._vals !== valsSig && !rowEl.classList.contains('leave')) {
+          rowEl.classList.remove('flash');
+          void rowEl.offsetWidth;
+          rowEl.classList.add('flash');
         }
         rowEl.classList.remove('leave');
         rowEl.classList.toggle('is-cut', !!r.cut);
         rowEl.style.gridTemplateColumns = colWidths;
         rowEl.style.transform = `translateY(${idx * 30}px)`;
+        rowEl.style.transitionDelay = `${140 + idx * 28}ms`;
         if (rowEl._html !== cellsHtml) rowEl.innerHTML = rowEl._html = cellsHtml;
+        rowEl._vals = valsSig;
       });
 
       for (const [k, rowEl] of rowEls) {
@@ -299,7 +377,8 @@ export function createCodeCard(el) {
     },
     show(model) {
       if (model.sql !== lastSql) {
-        renderLines(model.sql, model.hl);
+        if (lastSql === null) renderLines(model.sql, model.hl);
+        else crossFade(linesEl, () => renderLines(model.sql, model.hl));
         lastSql = model.sql;
       } else {
         [...linesEl.children].forEach((div, idx) => div.classList.toggle('on', model.hl.includes(idx + 1)));

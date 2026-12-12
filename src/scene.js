@@ -67,13 +67,46 @@ function uiBox(layout, dims) {
   return { w: 320, h: 128 + uiBodyHeight(layout, Array.from({ length: dims.uiItems })) + 46 };
 }
 
-function asideBox(aside) {
+const ASIDE_W = 340;
+const tokW = (tok) => Math.round(String(tok.text).length * 7.1 + 18);
+
+function computeAsideLayout(aside) {
   if (!aside) return null;
-  if (aside.kind === 'slots') {
-    const h = 52 + Math.max(1, aside.slots.length) * 44 + (aside.tokens?.length ? 36 : 12);
-    return { w: 290, h };
-  }
-  return { w: 290, h: 140 };
+  const slots = aside.slots || [];
+  const tokens = aside.tokens || [];
+  const lblW =
+    Math.max(
+      0,
+      ...slots.map((s) => String(s.text).length * 7.2 + (s.label != null ? String(s.label).length * 7 + 34 : 0))
+    ) + 26;
+  const tokX0 = 12 + lblW + 8;
+  const tokAvail = Math.max(80, ASIDE_W - tokX0 - 14);
+  let y = 52;
+  const laidTokens = [];
+  const laidSlots = slots.map((s) => {
+    const mine = tokens.filter((t) => t.slot === s.id);
+    let lx = 0;
+    let ly = 0;
+    mine.forEach((t) => {
+      const w = Math.min(tokAvail, tokW(t));
+      if (lx && lx + w > tokAvail) {
+        lx = 0;
+        ly++;
+      }
+      laidTokens.push({ ...t, x: tokX0 + lx, y: y + 7 + ly * 28, w, h: 22, ok: t.ok ?? s.ok !== false });
+      lx += w + 4;
+    });
+    const h = Math.max(38, (ly + 1) * 28 + 10);
+    const rec = { ...s, x: 12, y, w: ASIDE_W - 24, h, lw: lblW };
+    y += h + 6;
+    return rec;
+  });
+  return { w: ASIDE_W, h: Math.max(96, y + 6), slots: laidSlots, tokens: laidTokens };
+}
+
+function asideBox(aside) {
+  const layout = computeAsideLayout(aside);
+  return layout ? { w: layout.w, h: layout.h } : null;
 }
 
 function planBox(plan) {
@@ -305,7 +338,18 @@ function renderResultSlab(scene, res, dims, x, y, opts) {
 
     cols.forEach((c, ci) => {
       let enterAt = null;
-      if (c.table !== '=' && !c.isIndex && row.parts[c.table]) {
+      let enterFrom = null;
+      let enterO = opts.copy ? 1 : 0.4;
+      let cellDelay = delay + 50;
+      if (c.win) {
+        cellDelay = phase + 220 + ri * res.stagger;
+      } else if (c.agg && opts.buckets && row.group) {
+        enterFrom = `slot:${row.group.id}`;
+        enterO = 1;
+        cellDelay = phase + 380;
+      } else if (c.agg) {
+        cellDelay = phase + 380;
+      } else if (c.table !== '=' && !c.isIndex && row.parts[c.table]) {
         enterAt = opts.geo?.[c.table]?.cell(`${c.table}:${row.parts[c.table].id}`, c.col);
       } else if (row.meltFrom) {
         const [mt, mc] = row.meltFrom.split('.');
@@ -332,9 +376,10 @@ function renderResultSlab(scene, res, dims, x, y, opts) {
         y: ry,
         w: widths[ci],
         h: 28,
-        delay: c.win ? phase + 220 + ri * res.stagger : c.agg ? phase + 380 : delay + 50,
+        delay: cellDelay,
+        enterFrom,
         enterAt,
-        enterO: opts.copy ? 1 : 0.4,
+        enterO,
         enter: 'pop',
         groups: [row.key],
       });
@@ -345,7 +390,8 @@ function renderResultSlab(scene, res, dims, x, y, opts) {
 }
 
 function renderAside(scene, aside, x, y, opts) {
-  const box = asideBox(aside);
+  const layout = computeAsideLayout(aside);
+  const delay = opts.delay ?? 120;
   scene.nodes.push({
     key: 'aside',
     kind: 'slab',
@@ -353,27 +399,49 @@ function renderAside(scene, aside, x, y, opts) {
     html: `<div class="as-head"><span class="tb-ico">${ico('layers')}</span><span class="tb-name">${esc(aside.title || 'groups')}</span></div>`,
     x,
     y,
-    w: box.w,
-    h: box.h,
-    delay: opts.delay || 120,
+    w: layout.w,
+    h: layout.h,
+    delay,
     enter: 'pop',
   });
 
-  aside.slots.forEach((slot, idx) => {
-    const sy = y + 52 + idx * 44;
+  layout.slots.forEach((slot, idx) => {
+    const outHtml =
+      slot.label != null
+        ? `<i class="slot-arrow">→</i><span class="slot-out tone-bg-${slot.tone || 'c'}">${esc(slot.label)}</span>`
+        : '';
     scene.nodes.push({
       key: `slot:${slot.id}`,
       kind: 'slot',
-      cls: `slot ${slot.ok === true ? 'is-ok' : slot.ok === false ? 'is-bad' : ''}`,
-      html: `<span class="slot-lbl">${esc(slot.text)}</span>${
-        slot.label != null ? `<span class="slot-out tone-bg-${slot.tone || 'c'}">${esc(slot.label)}</span>` : ''
-      }`,
-      x: x + 12,
-      y: sy,
-      w: box.w - 24,
-      h: 36,
-      delay: (opts.delay || 120) + idx * 60,
+      cls: `slot ${slot.ok === true ? 'is-ok' : slot.ok === false ? 'is-no' : ''}`,
+      html: `<span class="slot-lbl" style="width:${slot.lw}px"><code>${esc(slot.text)}</code>${outHtml}</span>`,
+      x: x + slot.x,
+      y: y + slot.y,
+      w: slot.w,
+      h: slot.h,
+      delay: delay + 70 + idx * 55,
       enter: 'pop',
+    });
+  });
+
+  layout.tokens.forEach((tok, idx) => {
+    const colRef = aside.col ? aside.col.split('.')[1] : null;
+    const enterAt = colRef && aside.table ? opts.geo?.[aside.table]?.cell(tok.key, colRef) : null;
+    scene.nodes.push({
+      key: `tok:${tok.key}`,
+      kind: 'token',
+      cls: `token ${tok.ok ? 'is-ok' : 'is-no'}`,
+      html: esc(tok.text),
+      x: x + tok.x,
+      y: y + tok.y,
+      w: tok.w,
+      h: tok.h,
+      delay: delay + 190 + idx * 65,
+      enterAt,
+      enterFrom: enterAt ? null : `row:${tok.key}`,
+      enterO: 1,
+      enter: 'pop',
+      groups: opts.groupsOf?.(tok.key) || [],
     });
   });
 }
@@ -597,12 +665,16 @@ export function buildScene(built, model, arr = 'stack') {
     copy: def.copy || model.show.copy,
     geo,
     phase: model.timing.result,
+    buckets: !!model.aside?.buckets,
   });
+
+  const groupsOf = (rowK) =>
+    model.tables.find((t) => rowK.startsWith(`${t.name}:`))?.rows.find((r) => r.key === rowK)?.groups || [];
 
   let sideY = rowMode ? resY + resB.h + 24 : resY;
   const sideX = rowMode ? resX : resX + resB.w + 24;
   if (model.aside) {
-    renderAside(scene, model.aside, sideX, sideY, { delay: 180 });
+    renderAside(scene, model.aside, sideX, sideY, { delay: model.timing.result ?? 140, geo, groupsOf });
     sideY += asB.h + 18;
   }
   if (model.plan) {
@@ -614,15 +686,16 @@ export function buildScene(built, model, arr = 'stack') {
   });
 
   if (model.packet) {
-    const pw = Math.max(110, model.packet.text.length * 8 + 26);
+    const pw = Math.max(124, model.packet.text.length * 7.6 + 48);
     const dbPos = { x: Math.max(0, dbW - pw), y: -82, w: pw, h: 30 };
     const uiPos = { x: uiX, y: -82, w: pw, h: 30 };
-    const [fromPos, toPos] = model.packet.at === 'app' ? [uiPos, dbPos] : [dbPos, uiPos];
+    const isResp = model.packet.at === 'app';
+    const [fromPos, toPos] = isResp ? [dbPos, uiPos] : [uiPos, dbPos];
     scene.nodes.push({
       key: 'packet',
       kind: 'packet',
-      cls: 'packet',
-      html: `<code>${esc(model.packet.text)}</code>`,
+      cls: `packet ${isResp ? 'is-resp' : 'is-req'}`,
+      html: `<span class="pk-ico">${ico(isResp ? 'arrow-right' : 'arrow-left')}</span><code>${esc(model.packet.text)}</code>`,
       x: toPos.x,
       y: toPos.y,
       w: pw,
@@ -761,6 +834,186 @@ const ANCHORS = {
   tl: [0, 0, [0, -1]],
 };
 
+const PAN_LEAD = 560;
+const TRAVEL_HOLD = 760;
+const SETTLE = 520;
+const ZONE_RANK = { 'zone:db': 0, 'zone:res': 1, 'zone:ui': 2 };
+const EXIT_BASE = { 'zone:db': 0, 'zone:res': 240, 'zone:ui': 880 };
+
+const boxOf = (r) => ({ x: r.x, y: r.y, w: r.w, h: r.h });
+const centerOf = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+const inside = (r, [x, y]) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+const unionBox = (list) => {
+  const valid = list.filter(Boolean);
+  if (!valid.length) return null;
+  const x = Math.min(...valid.map((r) => r.x));
+  const y = Math.min(...valid.map((r) => r.y));
+  return { x, y, w: Math.max(...valid.map((r) => r.x + r.w)) - x, h: Math.max(...valid.map((r) => r.y + r.h)) - y };
+};
+const padBox = (r, mw, mh) => {
+  const [cx, cy] = centerOf(r);
+  const w = Math.max(r.w, mw);
+  const h = Math.max(r.h, mh);
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+};
+
+function planTour(curNodes, scene, { jump = false, fits = () => true } = {}) {
+  const nextMap = new Map(scene.nodes.map((n) => [n.key, n]));
+  const zones = scene.nodes.filter((n) => n.kind === 'zone').map((n) => ({ key: n.key, r: boxOf(n) }));
+  const slabs = scene.nodes.filter((n) => n.kind === 'slab').map((n) => ({ key: n.key, r: boxOf(n) }));
+  const zoneOf = (r) => zones.find((z) => inside(z.r, centerOf(r)))?.key || 'free';
+  const hostOf = (r) =>
+    slabs
+      .filter((s) => inside(s.r, centerOf(r)))
+      .sort((a, b) => a.r.w * a.r.h - b.r.w * b.r.h)[0]?.r || null;
+  const fromRect = (n) =>
+    unionBox(
+      []
+        .concat(n.enterFrom || [])
+        .map((k) => (nextMap.get(k) ? boxOf(nextMap.get(k)) : curNodes.get(k)?.cur))
+        .filter(Boolean)
+    ) || (n.enterAt ? boxOf(n.enterAt) : null);
+
+  const events = [];
+  for (const n of scene.nodes) {
+    if (n.kind === 'zone') continue;
+    const prev = curNodes.get(n.key);
+    const r = boxOf(n);
+    let from = null;
+    if (!prev || prev.exiting) from = fromRect(n);
+    else {
+      const e = prev.spec || prev.cur;
+      const moved = Math.abs(e.x - r.x) > 2 || Math.abs(e.y - r.y) > 2 || Math.abs(e.w - r.w) > 2 || Math.abs(e.h - r.h) > 2;
+      const changed = !prev.spec || (n.html !== undefined && n.html !== prev.spec.html) || n.cls !== prev.spec.cls || n.kind !== prev.spec.kind;
+      if ((!moved && !changed) || (n.kind === 'slab' && !moved)) continue;
+    }
+    events.push({ key: n.key, kind: n.kind, t: n.delay || 0, r, from });
+  }
+
+  const exiting = [...curNodes].filter(([k, v]) => !nextMap.has(k) && !v.exiting);
+  exiting.forEach(([k, v]) => {
+    const r = v.spec ? boxOf(v.spec) : { ...v.cur };
+    events.push({ key: k, exit: true, t: EXIT_BASE[zoneOf(r)] ?? 0, r });
+  });
+
+  const groups = [];
+  const byZone = new Map();
+  const ensureZone = (z) => {
+    if (!byZone.has(z)) {
+      const g = { zone: z, t0: Infinity, exitT: Infinity, events: [], rank: ZONE_RANK[z] ?? 1 };
+      byZone.set(z, g);
+      groups.push(g);
+    }
+    return byZone.get(z);
+  };
+  const free = [];
+  for (const ev of events) {
+    const z = zoneOf(ev.r);
+    if (z === 'free') free.push(ev);
+    else {
+      const g = ensureZone(z);
+      g.events.push(ev);
+      if (ev.exit) g.exitT = Math.min(g.exitT, ev.t);
+      else g.t0 = Math.min(g.t0, ev.t);
+    }
+  }
+  for (const g of byZone.values()) {
+    g.onlyExits = g.t0 === Infinity;
+    if (g.onlyExits) {
+      g.t0 = g.exitT;
+      g.host = unionBox(g.events.map((e) => hostOf(e.r)));
+      g.silent = !g.host;
+    }
+  }
+  for (const ev of free) {
+    const [cx, cy] = centerOf(ev.r);
+    const nearest = zones
+      .slice()
+      .sort(
+        (a, b) =>
+          Math.hypot(Math.max(a.r.x - cx, 0, cx - a.r.x - a.r.w), Math.max(a.r.y - cy, 0, cy - a.r.y - a.r.h)) -
+          Math.hypot(Math.max(b.r.x - cx, 0, cx - b.r.x - b.r.w), Math.max(b.r.y - cy, 0, cy - b.r.y - b.r.h))
+      )[0]?.key;
+    groups.push({ zone: 'free', t0: ev.t, events: [ev], rank: nearest === 'zone:ui' ? -0.5 : (ZONE_RANK[nearest] ?? 1) + 0.5 });
+  }
+  groups.sort((a, b) => a.t0 - b.t0 || a.rank - b.rank);
+
+  for (const g of groups) {
+    const zr = zones.find((z) => z.key === g.zone)?.r;
+    const cross = g.events.filter((e) => e.from && (!zr || !inside(zr, centerOf(e.from))));
+    g.travel = g.zone === 'free' || cross.length >= Math.max(1, g.events.length * 0.3);
+  }
+
+  let cursor = jump ? 0 : -Infinity;
+  let offset = 0;
+  let lastStart = 0;
+  groups.forEach((g) => {
+    if (g.silent) {
+      g.offset = Math.max(offset, lastStart - g.t0);
+      g.start = g.t0 + g.offset;
+      return;
+    }
+    const target = Number.isFinite(cursor) ? (g.travel ? cursor : cursor + PAN_LEAD) : jump ? 0 : PAN_LEAD;
+    offset = Math.max(offset, target - g.t0);
+    g.offset = offset;
+    g.start = g.t0 + offset;
+    lastStart = g.start;
+    cursor = g.start + (g.travel ? TRAVEL_HOLD : 0) + SETTLE;
+  });
+
+  const offByKey = new Map();
+  groups.forEach((g) => g.events.forEach((e) => offByKey.set(e.key, g.offset)));
+  const offByZone = new Map(groups.filter((g) => g.zone !== 'free').map((g) => [g.zone, g.offset]));
+  const delayOf = (n) => offByKey.get(n.key) ?? offByZone.get(zoneOf(boxOf(n))) ?? 0;
+
+  const frame = {
+    ...scene,
+    nodes: scene.nodes.map((n) => (n.kind === 'zone' ? n : { ...n, delay: (n.delay || 0) + delayOf(n) })),
+  };
+  const nodeOff = (key) => (nextMap.has(key) ? delayOf(nextMap.get(key)) : 0);
+  frame.links = (scene.links || []).map((l) => ({
+    ...l,
+    delay: (l.delay || 0) + Math.max(nodeOff(l.from?.node), nodeOff(l.to?.node)),
+  }));
+  frame.callouts = (scene.callouts || []).map((c) => ({
+    ...c,
+    delay: (c.delay ?? 500) + nodeOff(c.node),
+  }));
+
+  const shots = [];
+  for (const g of groups) {
+    if (g.silent) continue;
+    let rect;
+    if (g.onlyExits) {
+      rect = fits(g.host) ? g.host : padBox(unionBox(g.events.map((e) => e.r)), 300, 220);
+      shots.push({ at: g.start - PAN_LEAD, rect, dur: PAN_LEAD });
+    } else if (g.zone === 'free') {
+      const ev = g.events[0];
+      if (ev.from) shots.push({ at: g.start - PAN_LEAD, rect: padBox(ev.from, 340, 240), dur: PAN_LEAD });
+      rect = padBox(ev.r, 340, 240);
+    } else {
+      const evs = g.events.filter((e) => !e.exit || g.events.every((x) => x.exit));
+      const host = unionBox(evs.map((e) => (e.kind === 'slab' ? e.r : hostOf(e.r) || e.r)));
+      const raw = unionBox(evs.map((e) => e.r));
+      rect = host && fits(host) ? host : padBox(raw, 300, 220);
+    }
+    shots.push(g.travel ? { at: g.start + 60, rect, dur: TRAVEL_HOLD } : { at: g.start - PAN_LEAD, rect, dur: PAN_LEAD });
+  }
+  if (!shots.length) {
+    const uiNode = scene.nodes.find((n) => n.key === 'ui');
+    if (uiNode) shots.push({ at: 0, rect: boxOf(uiNode), dur: 500 });
+  }
+  if (jump && shots.length) shots[0].at = 0;
+  shots.forEach((s) => (s.at = Math.max(0, s.at)));
+
+  return {
+    frame,
+    shots,
+    exitDelay: Object.fromEntries(exiting.map(([k]) => [k, offByKey.get(k) ?? 0])),
+    end: Math.max(0, ...groups.filter((g) => !g.silent).map((g) => g.start)),
+  };
+}
+
 export class SceneCanvas {
   constructor(host, { onHover } = {}) {
     this.host = host;
@@ -777,12 +1030,14 @@ export class SceneCanvas {
     this.cam = { s: 1, tx: 0, ty: 0 };
     this.camAnim = null;
     this.user = { zoom: 1, px: 0, py: 0 };
+    this.tourQ = [];
+    this.followRect = null;
     this.bounds = { x0: 0, y0: 0, x1: 600, y1: 400 };
     this.raf = null;
     this.dirty = true;
     this.groupIndex = new Map();
     this._bindInput();
-    this._ro = new ResizeObserver(() => this._setCam(this._targetCam(), 0));
+    this._ro = new ResizeObserver(() => this._setCam(this.followRect ? this._camFor(this.followRect) : this._targetCam(), 0));
     this._ro.observe(host);
   }
 
@@ -809,6 +1064,42 @@ export class SceneCanvas {
     return { s, tx: f.ax - s * f.cx + this.user.px, ty: f.ay - s * f.cy + this.user.py };
   }
 
+  _followScale(rect) {
+    const w = this.host.clientWidth || 800;
+    const h = this.host.clientHeight || 600;
+    const pad = w < 640 ? { l: 12, r: 12, t: 48, b: 46 } : { l: 14, r: 14, t: 56, b: 54 };
+    const aw = Math.max(50, w - pad.l - pad.r);
+    const ah = Math.max(50, h - pad.t - pad.b);
+    const min = Math.max(0.5, this._fit().s);
+    return { aw, ah, pad, fit: Math.min(aw / Math.max(1, rect.w), ah / Math.max(1, rect.h)), min };
+  }
+
+  _fits(rect) {
+    const fs = this._followScale(rect);
+    return fs.fit >= fs.min;
+  }
+
+  _camFor(rect) {
+    const { aw, ah, pad, fit, min } = this._followScale(rect);
+    const s = clamp(fit, min, 1.15);
+    const ox = rect.w * s > aw ? rect.x + (aw - 12) / (2 * s) : rect.x + rect.w / 2;
+    const oy = rect.h * s > ah ? rect.y + (ah - 12) / (2 * s) : rect.y + rect.h / 2;
+    return { s, tx: pad.l + aw / 2 - s * ox, ty: pad.t + ah / 2 - s * oy };
+  }
+
+  _leaveTour() {
+    if (!this.followRect && !this.tourQ.length) return;
+    this.tourQ = [];
+    this.followRect = null;
+    this.camAnim = null;
+    const f = this._fit();
+    this.user = {
+      zoom: this.cam.s / f.s,
+      px: this.cam.tx - (f.ax - this.cam.s * f.cx),
+      py: this.cam.ty - (f.ay - this.cam.s * f.cy),
+    };
+  }
+
   _setCam(cam, dur) {
     if (dur) {
       this.camAnim = { from: { ...this.cam }, to: cam, t0: performance.now(), dur };
@@ -821,11 +1112,14 @@ export class SceneCanvas {
   }
 
   resetView() {
+    this.tourQ = [];
+    this.followRect = null;
     this.user = { zoom: 1, px: 0, py: 0 };
     this._setCam(this._targetCam(), 500);
   }
 
   zoomBy(factor) {
+    this._leaveTour();
     this._zoomAt(factor, this.host.clientWidth / 2, this.host.clientHeight / 2);
   }
 
@@ -862,24 +1156,21 @@ export class SceneCanvas {
       try {
         this.host.setPointerCapture(e.pointerId);
       } catch {}
-      if (pointers.size === 2) {
-        startPinch();
-      } else if (pointers.size === 1) {
-        drag = { x: e.clientX, y: e.clientY, px: this.user.px, py: this.user.py, moved: false };
-      }
+      if (pointers.size === 2) startPinch();
+      else if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, px: this.user.px, py: this.user.py, moved: false };
     });
 
     this.host.addEventListener('pointermove', (e) => {
       if (!pointers.has(e.pointerId)) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2 && pinch) {
+        this._leaveTour();
         const [a, b] = [...pointers.values()];
         const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
         const mx = (a.x + b.x) / 2;
         const my = (a.y + b.y) / 2;
         const rect = this.host.getBoundingClientRect();
-        const factor = dist / pinch.dist;
-        this._zoomAt(factor, mx - rect.left, my - rect.top);
+        this._zoomAt(dist / pinch.dist, mx - rect.left, my - rect.top);
         this.user.px += mx - pinch.mx;
         this.user.py += my - pinch.my;
         this._setCam(this._targetCam(), 0);
@@ -890,6 +1181,10 @@ export class SceneCanvas {
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      if (!drag.moved && (this.followRect || this.tourQ.length)) {
+        this._leaveTour();
+        Object.assign(drag, { x: e.clientX, y: e.clientY, px: this.user.px, py: this.user.py });
+      }
       drag.moved = true;
       this.host.classList.add('is-dragging');
       this.user.px = drag.px + dx;
@@ -915,6 +1210,7 @@ export class SceneCanvas {
       'wheel',
       (e) => {
         e.preventDefault();
+        this._leaveTour();
         const rect = this.host.getBoundingClientRect();
         this._zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
       },
@@ -956,11 +1252,28 @@ export class SceneCanvas {
     else this._hover(groups);
   }
 
-  render(scene, { duration = 640, instant = false } = {}) {
+  _scheduleAnim(rec, to, t0, dur, now) {
+    const a = rec.anim;
+    if (a && now >= a.t0 && now < a.t0 + a.dur && t0 > now) {
+      rec.queued = { to, t0, dur: Math.max(1, dur) };
+      return rec.queued;
+    }
+    rec.queued = null;
+    rec.anim = { from: { ...rec.cur }, to, t0, dur: Math.max(1, dur) };
+    return rec.anim;
+  }
+
+  render(scene, { duration = 760, instant = false, follow = null } = {}) {
     const now = performance.now();
-    const mult = REDUCED ? 0.3 : 1;
+    const mult = REDUCED ? 0.35 : 1;
     const dur = instant ? 0 : duration * mult;
     if (scene.bounds) this.bounds = scene.bounds;
+
+    let tour = null;
+    if ((follow === 'tour' || follow === 'jump') && !instant) {
+      tour = planTour(this.nodes, scene, { jump: follow === 'jump', fits: (r) => this._fits(r) });
+      scene = tour.frame;
+    }
 
     const nextNodes = new Map(scene.nodes.map((n) => [n.key, n]));
     for (const spec of scene.nodes) {
@@ -972,7 +1285,7 @@ export class SceneCanvas {
         el.className = 'n';
         el.dataset.key = spec.key;
         this.world.appendChild(el);
-        rec = { el, cur: null, spec: null, html: null, cls: null, last: {}, groups: [] };
+        rec = { el, cur: null, spec: null, html: null, cls: null, last: {}, groups: [], hidden: false };
         this.nodes.set(spec.key, rec);
 
         const fromNode = spec.enterFrom && (nextNodes.get(spec.enterFrom) || this.nodes.get(spec.enterFrom)?.cur);
@@ -984,9 +1297,10 @@ export class SceneCanvas {
         } else {
           rec.cur = { ...target, o: 0 };
           if (spec.enter === 'rise') rec.cur.y += 10;
-          else if (spec.enter === 'pop') rec.cur.s = 0.88;
-          else rec.cur.y -= 12;
+          else if (spec.enter === 'pop') rec.cur.s = 0.86;
+          else rec.cur.y -= 16;
         }
+        rec.hidden = !instant && delay > 0;
         this._syncContent(rec, spec);
         this._applyNode(rec);
       } else {
@@ -996,18 +1310,25 @@ export class SceneCanvas {
       }
       rec.spec = spec;
       rec.groups = spec.groups || [];
-      rec.anim = { from: { ...rec.cur }, to: target, t0: now + delay, dur: Math.max(1, dur) };
+      const anim = this._scheduleAnim(rec, target, now + delay, spec.dur != null && !instant ? spec.dur * mult : dur, now);
+      if (spec.fadeLate && anim) anim.fadeLate = true;
     }
 
     for (const [key, rec] of this.nodes) {
       if (nextNodes.has(key) || rec.exiting) continue;
       rec.exiting = true;
       rec.groups = [];
-      const dest = rec.spec?.exitTo && (nextNodes.get(rec.spec.exitTo) || this.nodes.get(rec.spec.exitTo)?.cur);
+      const exitKey = scene.exitMap?.[key] ?? rec.spec?.exitTo;
+      const dest = exitKey && (nextNodes.get(exitKey) || this.nodes.get(exitKey)?.cur);
       const to = dest
         ? { ...rec.cur, x: dest.x, y: dest.y, w: dest.w, h: dest.h, o: 0 }
-        : { ...rec.cur, o: 0, y: rec.cur.y - 10 };
-      rec.anim = { from: { ...rec.cur }, to, t0: now, dur: Math.max(1, dur * 0.65) };
+        : { ...rec.cur, o: 0, y: rec.cur.y - 12 };
+      if (scene.exitMap?.[key] && dest && !instant) {
+        const anim = this._scheduleAnim(rec, to, now + (nextNodes.get(exitKey)?.delay || 0) * mult, dur * 1.1, now);
+        if (anim) anim.fadeLate = true;
+      } else {
+        this._scheduleAnim(rec, to, now + (tour?.exitDelay[key] || 0) * mult, instant ? 0 : dur * 0.7, now);
+      }
     }
 
     const nextLinks = new Set();
@@ -1031,7 +1352,7 @@ export class SceneCanvas {
       if (nextLinks.has(key) || rec.exiting) continue;
       rec.exiting = true;
       rec.groups = [];
-      rec.anim = { from: { ...rec.cur }, to: { o: 0, p: rec.cur.p }, t0: now, dur: Math.max(1, dur * 0.4) };
+      rec.anim = { from: { ...rec.cur }, to: { o: 0, p: rec.cur.p }, t0: now, dur: Math.max(1, dur * 0.45) };
     }
 
     const nextCallouts = new Set();
@@ -1068,7 +1389,21 @@ export class SceneCanvas {
     for (const l of scene.links || []) (l.groups || []).forEach((g) => reg(g, 'links', l.key));
 
     this._clearHover();
-    this._setCam(this._targetCam(), instant ? 0 : dur);
+    if (tour) {
+      this.tourQ = tour.shots.map((s, i) => ({
+        ...s,
+        at: now + s.at * mult,
+        dur: follow === 'jump' && i === 0 ? 0 : s.dur,
+      }));
+      this.tourUntil = now + (tour.end + 1400) * mult;
+    } else if (follow) {
+      this.tourQ = [];
+      this._setCam(this.followRect ? this._camFor(this.followRect) : this._targetCam(), instant ? 0 : dur);
+    } else {
+      this.tourQ = [];
+      this.followRect = null;
+      this._setCam(this._targetCam(), instant ? 0 : dur);
+    }
     this.kick();
   }
 
@@ -1092,7 +1427,7 @@ export class SceneCanvas {
     if (rec.last.tr !== tr) st.transform = rec.last.tr = tr;
     const w = round2(c.w);
     const h = round2(c.h);
-    const o = round2(clamp(c.o, 0, 1));
+    const o = rec.hidden ? 0 : round2(clamp(c.o, 0, 1));
     if (rec.last.w !== w) st.width = `${(rec.last.w = w)}px`;
     if (rec.last.h !== h) st.height = `${(rec.last.h = h)}px`;
     if (rec.last.o !== o) {
@@ -1117,13 +1452,20 @@ export class SceneCanvas {
     return {
       p: [c.x + c.w / 2 + (ax - 0.5) * c.w * c.s, c.y + c.h / 2 + (ay - 0.5) * c.h * c.s],
       d: dir,
-      o: c.o,
+      o: rec.hidden ? 0 : c.o,
     };
   }
 
   _tick(now) {
     this.raf = null;
     let active = false;
+
+    while (this.tourQ.length && now >= this.tourQ[0].at) {
+      const shot = this.tourQ.shift();
+      this.followRect = shot.rect;
+      this._setCam(this._camFor(shot.rect), shot.dur === 0 ? 0 : (shot.dur ?? 650) * (REDUCED ? 0.35 : 1));
+    }
+    if (this.tourQ.length) active = true;
 
     if (this.camAnim) {
       const a = this.camAnim;
@@ -1151,17 +1493,25 @@ export class SceneCanvas {
     let moved = this.dirty;
 
     for (const [key, rec] of this.nodes) {
+      if (rec.queued && now >= rec.queued.t0) {
+        rec.anim = { ...rec.queued, from: { ...rec.cur } };
+        rec.queued = null;
+      }
       const a = rec.anim;
-      if (!a) continue;
+      if (!a) {
+        if (rec.queued) active = true;
+        continue;
+      }
       active = true;
       if (now < a.t0) continue;
-      if (rec.pending) {
+      if (rec.pending && !rec.queued) {
         this._syncContent(rec, rec.pending);
         rec.pending = null;
       }
+      rec.hidden = false;
       const t = clamp((now - a.t0) / a.dur, 0, 1);
       const es = easeInOut(t);
-      const eo = easeOut(t);
+      const eo = a.fadeLate ? clamp((t - 0.62) / 0.38, 0, 1) : easeOut(t);
       for (const prop of ['x', 'y', 'w', 'h', 'o', 's']) {
         rec.cur[prop] = a.from[prop] + (a.to[prop] - a.from[prop]) * (prop === 'o' ? eo : es);
       }
@@ -1169,7 +1519,7 @@ export class SceneCanvas {
       moved = true;
       if (t >= 1) {
         rec.anim = null;
-        if (rec.exiting) {
+        if (rec.exiting && !rec.queued) {
           rec.el.remove();
           this.nodes.delete(key);
         }

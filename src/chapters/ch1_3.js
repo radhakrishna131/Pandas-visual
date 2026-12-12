@@ -35,7 +35,8 @@ const appDf = {
     {
       title: 'Rows materialize into the result',
       tag: 'RESULT',
-      show: { result: true, ui: true },
+      show: { result: true, ui: true, links: ['feed'] },
+      timing: { result: 260, ui: 920 },
       packet: { at: 'app', text: '6 rows × 5 cols' },
       body: `<p>The result carries the same Index (<code>0..5</code>) and all 5 columns. Hover any card, result row, or input row to trace its provenance across all three zones.</p>`,
     },
@@ -58,7 +59,9 @@ const appDf = {
     {
       title: 'Re-run to pick up the new state',
       tag: 'CODE',
+      show: { result: true, ui: true, links: ['feed'] },
       packet: { at: 'db', text: 're-evaluate' },
+      timing: { result: 620, ui: 1280 },
       sql: `# re-run the display cell:\nproducts`,
       hl: [2],
       body: `<p>Re-running evaluates <code>products</code> against the live DataFrame: Lamp updates to <code>$35</code> and row <code>6</code> (Vase) appears on the page.</p>`,

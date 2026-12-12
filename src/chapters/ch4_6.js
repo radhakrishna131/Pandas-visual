@@ -364,6 +364,7 @@ const groupbyAgg = {
       aside: {
         kind: 'buckets',
         table: 'sales',
+        col: 'sales.amount',
         title: 'Split → Apply',
         token: (r) => `${r.product} ($${r.amount})`,
         value: (g) => `$${g.get('total')}`,
@@ -494,6 +495,7 @@ const groupbyFilter = {
       aside: {
         kind: 'buckets',
         table: 'sales',
+        col: 'sales.amount',
         title: 'sum > $100?',
         token: (r) => `${r.product} ($${r.amount})`,
         value: (g) => `$${g.get('total')}`,

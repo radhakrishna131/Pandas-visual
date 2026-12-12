@@ -223,6 +223,7 @@ const datetimeResample = {
       aside: {
         kind: 'buckets',
         table: 'metrics',
+        col: 'metrics.orders',
         title: "resample('ME')",
         token: (r) => `${r.date} (${r.orders})`,
         value: (g) => `${g.get('total')}`,
