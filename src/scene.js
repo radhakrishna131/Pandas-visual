@@ -790,7 +790,8 @@ export class SceneCanvas {
     const w = this.host.clientWidth || 800;
     const h = this.host.clientHeight || 600;
     const b = this.bounds;
-    const pad = { l: 28, r: 28, t: 54, b: 54 };
+    const compact = w < 640;
+    const pad = compact ? { l: 12, r: 12, t: 46, b: 46 } : { l: 28, r: 28, t: 54, b: 54 };
     const aw = Math.max(60, w - pad.l - pad.r);
     const ah = Math.max(60, h - pad.t - pad.b);
     return {
@@ -841,13 +842,50 @@ export class SceneCanvas {
   }
 
   _bindInput() {
+    const pointers = new Map();
     let drag = null;
+    let pinch = null;
+
+    const startPinch = () => {
+      const [a, b] = [...pointers.values()];
+      pinch = {
+        dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        mx: (a.x + b.x) / 2,
+        my: (a.y + b.y) / 2,
+      };
+      drag = null;
+    };
+
     this.host.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('button, a')) return;
-      drag = { x: e.clientX, y: e.clientY, px: this.user.px, py: this.user.py, moved: false };
-      this.host.setPointerCapture(e.pointerId);
+      if ((e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('button, a')) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        this.host.setPointerCapture(e.pointerId);
+      } catch {}
+      if (pointers.size === 2) {
+        startPinch();
+      } else if (pointers.size === 1) {
+        drag = { x: e.clientX, y: e.clientY, px: this.user.px, py: this.user.py, moved: false };
+      }
     });
+
     this.host.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2 && pinch) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        const rect = this.host.getBoundingClientRect();
+        const factor = dist / pinch.dist;
+        this._zoomAt(factor, mx - rect.left, my - rect.top);
+        this.user.px += mx - pinch.mx;
+        this.user.py += my - pinch.my;
+        this._setCam(this._targetCam(), 0);
+        pinch = { dist, mx, my };
+        return;
+      }
       if (!drag) return;
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;
@@ -858,12 +896,20 @@ export class SceneCanvas {
       this.user.py = drag.py + dy;
       this._setCam(this._targetCam(), 0);
     });
-    const endDrag = () => {
-      drag = null;
-      this.host.classList.remove('is-dragging');
+
+    const endPointer = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 1) {
+        const [rem] = [...pointers.values()];
+        drag = { x: rem.x, y: rem.y, px: this.user.px, py: this.user.py, moved: false };
+      } else if (pointers.size === 0) {
+        drag = null;
+        this.host.classList.remove('is-dragging');
+      }
     };
-    this.host.addEventListener('pointerup', endDrag);
-    this.host.addEventListener('pointercancel', endDrag);
+    this.host.addEventListener('pointerup', endPointer);
+    this.host.addEventListener('pointercancel', endPointer);
     this.host.addEventListener('dblclick', () => this.resetView());
     this.host.addEventListener(
       'wheel',

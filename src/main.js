@@ -97,6 +97,8 @@ document.getElementById('app').innerHTML = `
           <button type="button" data-z="out" title="Zoom out">${ico('minus')}</button>
           <button type="button" data-z="fit" title="Reset view (F)">${ico('scan')}</button>
           <button type="button" data-z="in" title="Zoom in">${ico('plus')}</button>
+          <span class="hud-sep m-only"></span>
+          <button type="button" class="m-only" data-z="expand" id="m-expand" title="Expand canvas">${ico('chev-down')}</button>
         </div>
         <div class="hud-bl"><span>drag to pan · scroll to zoom · double-click to fit</span></div>
       </div>
@@ -124,7 +126,17 @@ document.getElementById('app').innerHTML = `
     <div class="steps-bar" id="steps-bar"></div>
   </main>
 
-  <aside class="right">
+  <aside class="right" id="right-panel" data-mtab="step">
+    <div class="m-tabs" role="tablist" aria-label="Inspector panels">
+      <button class="m-tab on" type="button" data-mtab="step">Step</button>
+      <button class="m-tab" type="button" data-mtab="result">Result <small id="m-res-badge">0×0</small></button>
+      <button class="m-tab" type="button" data-mtab="code">Code</button>
+      <button class="m-tab" type="button" data-mtab="all">All</button>
+      <div class="m-nav">
+        <button class="icon-btn m-nav-btn" type="button" data-nav="back" id="m-back" aria-label="Previous step">${ico('chev-left')}</button>
+        <button class="icon-btn m-nav-btn" type="button" data-nav="next" id="m-next" aria-label="Next step">${ico('chev-right')}</button>
+      </div>
+    </div>
     <section class="card step-card" id="step-card"></section>
     <section class="card result-card" id="result-card"></section>
     <section class="card sql-card" id="sql-card"></section>
@@ -285,6 +297,17 @@ function goToStep(step, { instant = false, force = false } = {}) {
   codeCard.show(model);
   stepsBar.setCurrent(clamped);
 
+  const resBadge = $('m-res-badge');
+  if (resBadge) {
+    const r = model.result;
+    const cols = r ? r.columns.filter((c) => !c.isIndex).length : 0;
+    resBadge.textContent = r ? (r.visible ? (r.error ? 'err' : `${r.count}×${cols}`) : '…') : '—';
+  }
+  const mBack = $('m-back');
+  const mNext = $('m-next');
+  if (mBack) mBack.disabled = clamped === 0;
+  if (mNext) mNext.disabled = clamped >= models.length - 1 && !nextLesson();
+
   if (clamped === models.length - 1 && !state.done.has(state.lesson.id)) {
     state.done.add(state.lesson.id);
     store.set('done', [...state.done]);
@@ -394,9 +417,16 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  const btn = e.target.closest('[data-step],[data-nav],[data-z],[data-chap],[data-tab],#theme,#course-pill,#drawer-close,#search');
+  const btn = e.target.closest('[data-step],[data-nav],[data-z],[data-chap],[data-tab],[data-mtab],#theme,#course-pill,#drawer-close,#search');
   if (!btn) return;
 
+  if (btn.dataset.mtab) {
+    const panel = $('right-panel');
+    panel.dataset.mtab = btn.dataset.mtab;
+    for (const t of panel.querySelectorAll('.m-tab')) t.classList.toggle('on', t.dataset.mtab === btn.dataset.mtab);
+    panel.scrollTop = 0;
+    return;
+  }
   if (btn.id === 'search') return palette.open();
   if (btn.id === 'course-pill') return setDrawer(true);
   if (btn.id === 'drawer-close') return setDrawer(false);
@@ -422,6 +452,11 @@ document.addEventListener('click', (e) => {
   else if (btn.dataset.z === 'fit') canvas.resetView();
   else if (btn.dataset.z === 'replay') replayStep();
   else if (btn.dataset.z === 'play') setAutoplay(!state.playTimer);
+  else if (btn.dataset.z === 'expand') {
+    const appEl = document.querySelector('.app');
+    const expanded = appEl.classList.toggle('is-expanded');
+    btn.classList.toggle('on', expanded);
+  }
   else if (btn.dataset.chap) {
     state.openChap = state.openChap === btn.dataset.chap ? null : btn.dataset.chap;
     for (const el of $('chapters').querySelectorAll('.chap')) {
