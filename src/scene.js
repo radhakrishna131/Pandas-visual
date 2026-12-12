@@ -38,7 +38,7 @@ export function formatVal(v, fmt, isKey = false, mark = null) {
 
 function tableBox(tbl, maxRows) {
   const cols = tbl.showIndex
-    ? [{ name: '_idx', label: tbl.indexName || '', w: 36, isIndex: true }, ...tbl.columns]
+    ? [{ name: '_idx', label: tbl.indexName || '', w: tbl.indexW || 36, isIndex: true }, ...tbl.columns]
     : tbl.columns;
   const rawWidths = cols.map(colW);
   const rawTotal = rawWidths.reduce((a, b) => a + b, 0);

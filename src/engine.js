@@ -232,6 +232,69 @@ function evalMelt(db, schema, query) {
   };
 }
 
+function evalExplode(db, schema, query) {
+  const { from, explode } = query;
+  const { col, sep = ',', keepIndex = true } = explode;
+  const srcSchema = schema[from];
+  const cols = [
+    { table: 'idx', col: '_idx', as: '_idx', w: 42, isIndex: true, label: '', ref: '_idx' },
+    ...srcSchema.columns.map((c) => ({ table: from, col: c.name, w: c.w || 72, fmt: c.fmt, ref: `${from}.${c.name}`, label: c.name })),
+  ];
+  const rows = [];
+  const srcState = {};
+  let seq = 0;
+  for (const r of db[from].rows) {
+    const raw = r[col];
+    const items = Array.isArray(raw)
+      ? raw
+      : typeof raw === 'string'
+      ? raw.replace(/^\[|\]$/g, '').split(sep).map((s) => s.trim()).filter(Boolean)
+      : [raw];
+    const list = items.length ? items : [null];
+    srcState[rowKey(from, r)] = 'match';
+    list.forEach((item, ii) => {
+      const idx = keepIndex ? r._idx ?? r.id : seq;
+      seq++;
+      const vals = [
+        idx,
+        ...srcSchema.columns.map((c) => (c.name === col ? item : r[c.name] ?? null)),
+      ];
+      rows.push({
+        key: `exp:${r.id}:${ii}`,
+        parts: { [from]: r },
+        sources: [rowKey(from, r)],
+        values: vals,
+        gates: cols.map(() => undefined),
+        merged: [],
+        group: null,
+        cut: null,
+        band: null,
+        win: null,
+        get: (ref) => {
+          if (ref === '_idx') return idx;
+          const clean = ref.replace(/^=\./, '');
+          const cIdx = cols.findIndex((c) => c.ref === ref || c.as === clean || c.col === clean);
+          return cIdx >= 0 ? vals[cIdx] : null;
+        },
+      });
+    });
+  }
+  return {
+    tables: [from],
+    base: { [from]: from },
+    columns: cols,
+    rows,
+    matches: [],
+    probes: [],
+    srcState,
+    mergedInto: {},
+    dropped: [],
+    grouped: false,
+    offset: 0,
+    limit: null,
+  };
+}
+
 export function evalPandas(db, schema, query) {
   if (!query) return null;
   if (query.error) {
@@ -253,6 +316,8 @@ export function evalPandas(db, schema, query) {
     };
   }
   if (query.concat) return evalConcat(db, schema, query);
+  if (query.melt) return evalMelt(db, schema, query);
+  if (query.explode) return evalExplode(db, schema, query);
   if (query.melt) return evalMelt(db, schema, query);
 
   const primary = query.from;
@@ -895,6 +960,7 @@ export function buildLesson(def) {
         tone: name === base ? sDef.tone : 'b',
         icon: sDef.icon || null,
         showIndex: sDef.showIndex !== false,
+        indexW: sDef.indexW || 36,
         columns: sDef.columns,
         rows,
         hlCols: focus.cols.filter((c) => c.startsWith(`${name}.`)).map((c) => c.split('.')[1]),

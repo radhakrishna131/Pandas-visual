@@ -7,21 +7,24 @@ const PY_KEYWORDS = new Set([
 ]);
 
 const PD_METHODS = new Set([
-  'read_csv', 'DataFrame', 'Series', 'merge', 'concat', 'groupby', 'agg', 'transform',
-  'assign', 'query', 'loc', 'iloc', 'sort_values', 'head', 'tail', 'nlargest',
-  'nsmallest', 'drop_duplicates', 'isna', 'notna', 'fillna', 'dropna', 'astype',
-  'to_datetime', 'melt', 'pivot', 'pivot_table', 'reset_index', 'set_index',
-  'reindex', 'shift', 'rank', 'rolling', 'mean', 'sum', 'count', 'nunique',
-  'min', 'max', 'isin', 'where', 'select', 'apply', 'iterrows', 'pipe', 'copy',
+  'read_csv', 'read_parquet', 'json_normalize', 'DataFrame', 'Series', 'merge', 'merge_asof',
+  'concat', 'groupby', 'agg', 'transform', 'assign', 'query', 'loc', 'iloc', 'at', 'iat',
+  'sort_values', 'head', 'tail', 'nlargest', 'nsmallest', 'drop_duplicates', 'isna', 'notna',
+  'fillna', 'dropna', 'ffill', 'bfill', 'astype', 'to_datetime', 'melt', 'pivot', 'pivot_table',
+  'crosstab', 'stack', 'unstack', 'explode', 'reset_index', 'set_index', 'reindex', 'xs',
+  'swaplevel', 'shift', 'rank', 'rolling', 'resample', 'pct_change', 'mean', 'sum', 'count',
+  'nunique', 'min', 'max', 'isin', 'where', 'mask', 'select', 'apply', 'iterrows', 'pipe',
+  'copy', 'eval', 'memory_usage', 'str', 'dt', 'contains', 'extract', 'split', 'strip', 'lower',
+  'tz_localize', 'tz_convert', 'diff', 'compare',
 ]);
 
 const PIPELINE_STAGES = [
-  ['df', /\b(?:df|orders|customers|products|sales|s1|s2|wide)\b/],
-  ['merge/concat', /\.(?:merge|concat|join)\b|\bpd\.(?:merge|concat)\b/],
-  ['filter/query', /\.query\b|\.loc\[|\.iloc\[|\.isin\b|\.dropna\b|\[[^\]]*[><=!]/],
-  ['assign/melt', /\.assign\b|\.melt\b|\.pivot|\.fillna\b|\.astype\b/],
-  ['groupby', /\.groupby\b/],
-  ['agg/transform', /\.(?:agg|transform|rolling|shift|rank|sum|mean|count)\b/],
+  ['df / read', /\b(?:df|orders|customers|products|sales|wide|logs|events|metrics|raw)\b|\bread_(?:csv|parquet)\b|\bjson_normalize\b/],
+  ['merge/concat', /\.(?:merge|concat|join)\b|\bpd\.(?:merge|merge_asof|concat)\b/],
+  ['filter/query', /\.query\b|\.loc\[|\.iloc\[|\.isin\b|\.dropna\b|\.where\b|\.mask\b|\[[^\]]*[><=!]/],
+  ['assign/reshape', /\.assign\b|\.melt\b|\.pivot|\.stack\b|\.unstack\b|\.explode\b|\.fillna\b|\.astype\b|\.str\.|\.dt\./],
+  ['groupby/resample', /\.groupby\b|\.resample\b/],
+  ['agg/window', /\.(?:agg|transform|rolling|shift|rank|pct_change|sum|mean|count)\b/],
   ['sort_values', /\.sort_values\b|\.nlargest\b/],
   ['head/slice', /\.(?:head|tail|drop_duplicates)\b/],
 ];

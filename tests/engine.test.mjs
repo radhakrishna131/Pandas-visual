@@ -44,4 +44,14 @@ assert.equal(gbTransform.models[0].result.count, 3, '.agg() collapses to 3 group
 assert.equal(gbTransform.models[1].result.count, 6, '.transform() preserves all 6 rows');
 assert.equal(gbTransform.models[1].result.bands, true, '.transform() renders partition bands');
 
+const gbDropna = buildLesson(LESSONS.find((l) => l.id === 'groupby-dropna'));
+assert.equal(gbDropna.models[0].result.count, 1, 'default dropna=True drops NaN group');
+assert.equal(gbDropna.models[1].result.count, 2, 'dropna=False keeps NaN group');
+
+const exp = buildLesson(LESSONS.find((l) => l.id === 'explode-lists'));
+assert.equal(exp.models[0].result.count, 4, '.explode() expands 2 rows x 2 tags = 4 rows');
+
+assert.equal(COURSE.length, 9, 'Expected 9 chapters');
+assert.equal(LESSONS.length, 50, 'Expected 50 lessons');
+
 console.log(`PASS: ${COURSE.length} chapters, ${LESSONS.length} lessons, ${stepCount} steps verified.`);

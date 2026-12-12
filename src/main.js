@@ -333,6 +333,9 @@ function showCheatsheet() {
     ['Merging & Concatenating', "df1.merge(df2, on='id', how='left')\ndf1.merge(df2, on='k', validate='one_to_many')\npd.concat([df1, df2], ignore_index=True)"],
     ['GroupBy & Windows', "df.groupby('cat', as_index=False).agg(s=('x','sum'))\ndf.groupby('cat')['x'].transform('mean')\ndf['x'].shift(1)\ndf['x'].rolling(3).mean()"],
     ['Reshaping & Safe Edits', "df.melt(id_vars=['id'], value_vars=['jan','feb'])\ndf.pivot_table(index='cat', values='amt', aggfunc='sum')\ndf.loc[mask, 'col'] = val  # never chained"],
+    ['Strings & Time Series', "df['email'].str.split('@', expand=True)\ndf['ts'].dt.month_name()\ndf.set_index('ts').resample('ME').sum()"],
+    ['MultiIndex & Explode', "df.set_index(['region', 'item']).xs('Lamp', level='item')\ndf.unstack(fill_value=0)\ndf.explode('tags', ignore_index=True)"],
+    ['I/O & Memory', "pd.read_csv('file.csv', usecols=['id','total'], dtype={'cat':'category'})\ndf.to_parquet('out.parquet')\npd.json_normalize(records, record_path='items')"],
   ];
   infoModal.show(
     'pandas Cheatsheet',
